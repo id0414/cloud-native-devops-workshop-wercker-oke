@@ -1,0 +1,96 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Rng > 해시 값이 고정되어 있다 (엔진/버전이 바뀌어도 동일해야 함) 1`] = `1421088118`;
+
+exports[`Rng > 해시 값이 고정되어 있다 (엔진/버전이 바뀌어도 동일해야 함) 2`] = `
+[
+  0.488579623401165,
+  0.20082111656665802,
+  0.35596997872926295,
+]
+`;
+
+exports[`generateBoard > 판 지문이 고정되어 있다 1`] = `
+{
+  "count": 115,
+  "first": [
+    {
+      "cell": 17,
+      "color": "green",
+      "end": 2469,
+      "id": 0,
+      "kind": "target",
+      "level": 1,
+      "start": 900,
+    },
+    {
+      "cell": 18,
+      "color": "green",
+      "end": 3364,
+      "id": 1,
+      "kind": "target",
+      "level": 1,
+      "start": 1512,
+    },
+    {
+      "cell": 37,
+      "color": "green",
+      "end": 3517,
+      "id": 2,
+      "kind": "target",
+      "level": 1,
+      "start": 2050,
+    },
+    {
+      "cell": 26,
+      "color": "green",
+      "end": 4046,
+      "id": 3,
+      "kind": "target",
+      "level": 1,
+      "start": 2572,
+    },
+    {
+      "cell": 43,
+      "color": "green",
+      "end": 5334,
+      "id": 4,
+      "kind": "target",
+      "level": 1,
+      "start": 3650,
+    },
+  ],
+  "phases": [
+    {
+      "end": 9000,
+      "level": 1,
+      "start": 0,
+      "target": "green",
+    },
+    {
+      "end": 18000,
+      "level": 2,
+      "start": 9000,
+      "target": "yellow",
+    },
+    {
+      "end": 27000,
+      "level": 3,
+      "start": 18000,
+      "target": "green",
+    },
+    {
+      "end": 36000,
+      "level": 4,
+      "start": 27000,
+      "target": "purple",
+    },
+    {
+      "end": 45000,
+      "level": 5,
+      "start": 36000,
+      "target": "yellow",
+    },
+  ],
+}
+`;

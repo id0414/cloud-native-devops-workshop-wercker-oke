@@ -1,0 +1,23 @@
+{
+  "name": "tile-clash",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LED 플로어 스타일 색 타일 탭 대전 게임 (앱인토스 미니앱) — 가칭 '타일 클래시'",
+  "workspaces": [
+    "packages/shared",
+    "apps/client"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @tile-clash/client",
+    "build": "npm run build -w @tile-clash/client",
+    "preview": "npm run preview -w @tile-clash/client",
+    "test": "npm run test -w @tile-clash/shared",
+    "typecheck": "npm run typecheck -w @tile-clash/shared && npm run typecheck -w @tile-clash/client"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
