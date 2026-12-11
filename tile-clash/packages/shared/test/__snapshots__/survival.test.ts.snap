@@ -1,0 +1,88 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Rng > 해시 값이 고정 (바뀌면 기존 시드의 판이 전부 바뀜) 1`] = `1421088118`;
+
+exports[`generateSchedule > 진행표 지문이 고정 1`] = `
+{
+  "beam": [
+    {
+      "angle0": 3.0698363111415357,
+      "beams": 0,
+      "end": 3,
+      "omega": 0,
+      "start": 0,
+    },
+    {
+      "angle0": 3.0698363111415357,
+      "beams": 1,
+      "end": 9,
+      "omega": 0.75,
+      "start": 3,
+    },
+    {
+      "angle0": 7.569836311141536,
+      "beams": 1,
+      "end": 17,
+      "omega": 0.87,
+      "start": 9,
+    },
+    {
+      "angle0": 14.529836311141537,
+      "beams": 1,
+      "end": 25,
+      "omega": -0.99,
+      "start": 17,
+    },
+  ],
+  "phase0": {
+    "end": 9,
+    "index": 0,
+    "start": 0,
+    "tiles": {
+      "blue": [
+        21,
+        32,
+        14,
+        22,
+      ],
+      "green": [
+        31,
+        23,
+        63,
+        52,
+      ],
+      "purple": [
+        2,
+        0,
+        4,
+        38,
+      ],
+      "yellow": [
+        3,
+        41,
+        50,
+        48,
+      ],
+    },
+  },
+  "phase5": {
+    "end": 45,
+    "index": 5,
+    "start": 39,
+    "tiles": {
+      "blue": [
+        19,
+      ],
+      "green": [
+        23,
+      ],
+      "purple": [
+        53,
+      ],
+      "yellow": [
+        13,
+      ],
+    },
+  },
+}
+`;

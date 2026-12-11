@@ -65,38 +65,44 @@ export class Sfx {
     osc.stop(t0 + dur + 0.02);
   }
 
-  /** 콤보가 오를수록 음이 올라가는 펜타토닉 */
-  hit(combo: number): void {
-    const scale = [0, 2, 4, 7, 9];
-    const step = Math.min(combo - 1, 14);
-    const semis = scale[step % 5] + 12 * Math.floor(step / 5);
-    const f = 523.25 * Math.pow(2, semis / 12);
-    this.tone(f, 0.12, 'triangle', 0.5);
-    this.tone(f * 2, 0.06, 'sine', 0.15);
+  jump(): void {
+    this.tone(330, 0.14, 'triangle', 0.3, 0, 620);
   }
 
-  decoy(): void {
-    this.tone(220, 0.14, 'square', 0.18, 0, 160);
+  dodge(): void {
+    this.tone(1046, 0.08, 'sine', 0.18);
+    this.tone(1568, 0.1, 'sine', 0.12, 0.05);
   }
 
-  forbidden(): void {
-    this.tone(180, 0.28, 'sawtooth', 0.28, 0, 70);
-    this.tone(120, 0.28, 'square', 0.12, 0.02, 60);
+  hit(): void {
+    this.tone(180, 0.3, 'sawtooth', 0.3, 0, 70);
+    this.tone(120, 0.3, 'square', 0.14, 0.02, 60);
   }
 
-  miss(): void {
-    this.tone(330, 0.05, 'sine', 0.08);
+  eliminated(isMe: boolean): void {
+    if (isMe) [0, -3, -7, -12].forEach((s, i) => this.tone(392 * Math.pow(2, s / 12), 0.22, 'triangle', 0.3, i * 0.12));
+    else this.tone(260, 0.25, 'triangle', 0.18, 0, 130);
+  }
+
+  warn(): void {
+    this.tone(880, 0.09, 'square', 0.12);
+    this.tone(880, 0.09, 'square', 0.12, 0.16);
+  }
+
+  alarm(): void {
+    for (let i = 0; i < 3; i++) this.tone(660, 0.12, 'sawtooth', 0.15, i * 0.18, 440);
+  }
+
+  reverse(): void {
+    this.tone(500, 0.25, 'triangle', 0.22, 0, 250);
+    this.tone(250, 0.25, 'triangle', 0.18, 0.12, 500);
   }
 
   count(final = false): void {
     this.tone(final ? 880 : 440, final ? 0.3 : 0.12, 'sine', 0.4);
   }
 
-  levelUp(): void {
-    [0, 4, 7, 12].forEach((s, i) => this.tone(392 * Math.pow(2, s / 12), 0.12, 'triangle', 0.35, i * 0.06));
-  }
-
-  end(): void {
-    [0, 7, 12, 16].forEach((s, i) => this.tone(261.63 * Math.pow(2, s / 12), 0.5, 'triangle', 0.3, i * 0.09));
+  win(): void {
+    [0, 4, 7, 12, 16].forEach((s, i) => this.tone(392 * Math.pow(2, s / 12), 0.25, 'triangle', 0.3, i * 0.1));
   }
 }

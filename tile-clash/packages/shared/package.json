@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "클라이언트·서버가 함께 쓰는 순수 게임 로직 (시드 RNG, 판 생성, 판정/점수, 리플레이)",
+  "description": "클라이언트·서버가 함께 쓰는 순수 게임 로직 (시드 RNG, 진행표, 시뮬레이션, 봇)",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {

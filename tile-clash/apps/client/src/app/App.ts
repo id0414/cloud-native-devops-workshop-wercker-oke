@@ -1,7 +1,8 @@
-import { generateBoard, randomSeedString, type ColorId } from '@tile-clash/shared';
+import { randomSeedString } from '@tile-clash/shared';
 import { Sfx } from '../audio/Sfx';
 import { GameController, type GameResult, type HudState } from '../game/GameController';
-import { TILE_STYLES, makeSwatch } from '../render/palette';
+import { drawCharacter } from '../render/character';
+import { PLAYER_STYLES } from '../render/colors';
 import type { Platform } from '../platform';
 import { storage } from '../util/storage';
 import { normalizeSeed, seedFromUrl, seedUrl, writeSeedToUrl } from '../util/url';
@@ -9,18 +10,16 @@ import { h } from './dom';
 
 const GAME_NAME = '타일 클래시';
 
-/**
- * 화면 전환: title → game → result.
- * (2~3단계에서 matching(상대 찾는 중…), room(친구 대기방) 화면이 추가될 자리)
- */
+/** 화면 전환: title → game → result (멀티 단계에서 매칭/대기방 화면이 추가될 자리) */
 export class App {
-  private readonly root: HTMLElement;
   private readonly sfx: Sfx;
   private controller: GameController | null = null;
   private seed = '';
 
-  constructor(root: HTMLElement, private readonly platform: Platform) {
-    this.root = root;
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly platform: Platform,
+  ) {
     this.sfx = new Sfx(storage.get('muted') === '1');
     this.showTitle(seedFromUrl());
   }
@@ -34,52 +33,70 @@ export class App {
   // ---------------- 타이틀 ----------------
   private showTitle(prefillSeed = ''): void {
     this.clear();
-    const best = storage.getNumber('best');
+    const best = storage.getNumber('bestTime');
+    const wins = storage.getNumber('wins');
     const input = h('input', {
       type: 'text',
-      placeholder: '시드 (비우면 랜덤)',
+      placeholder: '연습 시드 (비우면 랜덤)',
       maxLength: 24,
       autocomplete: 'off',
-      autocapitalize: 'characters',
       spellcheck: false,
       value: prefillSeed,
     }) as HTMLInputElement;
 
     const start = () => {
       this.sfx.unlock();
-      const seed = normalizeSeed(input.value) || randomSeedString();
-      this.startGame(seed);
+      this.startGame(normalizeSeed(input.value) || randomSeedString());
     };
     input.addEventListener('keydown', (e) => e.key === 'Enter' && start());
-
-    const dots = (['blue', 'green', 'yellow', 'purple'] as ColorId[])
-      .map((c) => `<span class="dot" style="background:${TILE_STYLES[c].fill}"></span>`)
-      .join('');
 
     this.root.append(
       h('div', { className: 'screen' }, [
         this.muteButton(),
         h('div', { className: 'menu' }, [
-          h('div', { className: 'logo', innerHTML: `${dots}<br>${GAME_NAME}` }),
-          h('div', { className: 'subtitle', textContent: '지정된 색만 빠르게! 빨간 타일은 피해요' }),
+          this.logoArt(),
+          h('div', { className: 'logo', textContent: GAME_NAME }),
+          h('div', { className: 'subtitle', textContent: '빨간 라인을 점프로 피해 끝까지 살아남기!' }),
           h('div', {
             className: 'rules',
             innerHTML:
-              '• 화면 위에 표시된 <b>목표 색</b> 타일을 탭하면 점수<br>' +
-              '• <b style="color:#ff3b4f">빨간 ✕</b> 타일은 큰 감점, 다른 색은 작은 감점<br>' +
-              '• 연속으로 맞히면 콤보 보너스, 빨리 누르면 추가 점수<br>' +
-              '• 레벨마다 목표 색이 바뀌고 점점 빨라져요 (45초)',
+              '• <b style="color:#3d8bff">내 색(파랑)</b> 판 위에 있으면 안전<br>' +
+              '• <b style="color:#ff2d4b">빨간 라인</b>은 <b>점프</b>로 피하기 · 목숨 3개<br>' +
+              '• 안전판은 계속 옮겨 다니고 점점 줄어서 마지막엔 1개<br>' +
+              '• 다른 캐릭터와는 부딪혀요 · 마지막까지 남으면 우승',
           }),
+          h('button', { className: 'primary', textContent: '혼자 하기 (봇 3명)', onclick: start }),
           h('div', { className: 'field' }, [input]),
-          h('button', { className: 'primary', textContent: '혼자 연습하기', onclick: start }),
-          h('div', { className: 'row' }, [
-            h('button', { textContent: '랜덤 매칭', disabled: true, title: '2단계에서 추가' }),
-            h('button', { textContent: '친구 초대', disabled: true, title: '3단계에서 추가' }),
-          ]),
-          h('div', { className: 'best', textContent: best > 0 ? `최고 점수 ${best.toLocaleString()}` : '대전 모드는 곧 열려요' }),
+          h('div', {
+            className: 'best',
+            textContent: best > 0 ? `최장 생존 ${best.toFixed(1)}초 · 우승 ${wins}회` : '조작: 왼쪽 아래 이동 · 오른쪽 점프',
+          }),
         ]),
       ]),
     );
+  }
+
+  private logoArt(): HTMLCanvasElement {
+    const w = 220;
+    const hgt = 130;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const c = document.createElement('canvas');
+    c.width = w * dpr;
+    c.height = hgt * dpr;
+    c.style.width = `${w}px`;
+    c.style.height = `${hgt}px`;
+    const ctx = c.getContext('2d')!;
+    ctx.scale(dpr, dpr);
+    // 바닥 픽셀 라인
+    ctx.save();
+    ctx.fillStyle = '#ff2d4b';
+    ctx.shadowColor = 'rgba(255,45,75,0.9)';
+    ctx.shadowBlur = 10;
+    for (let i = 0; i < 11; i++) ctx.fillRect(10 + i * 19, 116 - i * 2.2, 14, 6);
+    ctx.restore();
+    drawCharacter(ctx, { x: 70, y: 108, sc: 52, airborne: false, run: 0.8, alpha: 1, style: PLAYER_STYLES.green, hurt: false });
+    drawCharacter(ctx, { x: 150, y: 86, sc: 56, airborne: true, run: 0, alpha: 1, style: PLAYER_STYLES.blue, hurt: false });
+    return c;
   }
 
   // ---------------- 게임 ----------------
@@ -87,111 +104,77 @@ export class App {
     this.clear();
     this.seed = seed;
     writeSeedToUrl(seed);
-    const board = generateBoard(seed);
 
-    const score = h('div', { className: 'score', textContent: '0' });
-    const combo = h('div', { className: 'combo' });
+    const lives = h('div', { className: 'lives' });
     const time = h('div', { className: 'time' });
-    const level = h('div', { className: 'level' });
-    const swatch = h('div', { className: 'target-swatch' });
-    const targetLabel = h('span');
-    const timeFill = h('div');
+    const alive = h('div', { className: 'alive' });
+    const safe = h('div', { className: 'safe-chip' });
     const stage = h('div', { className: 'stage' });
     const overlay = h('div', { className: 'overlay' });
-    stage.append(overlay);
+    const bannerEl = h('div', { className: 'banner hidden' });
+    stage.append(overlay, bannerEl);
 
     this.root.append(
       h('div', { className: 'screen' }, [
-        h('div', { className: 'hud' }, [
-          h('div', {}, [score, combo]),
-          h('div', { className: 'right' }, [time, level]),
-        ]),
-        h('div', { className: 'target-bar' }, [swatch, targetLabel]),
-        h('div', { className: 'time-bar' }, [timeFill]),
+        h('div', { className: 'hud' }, [h('div', {}, [lives, safe]), h('div', { className: 'right' }, [time, alive])]),
         stage,
       ]),
     );
 
-    // 바뀐 값만 DOM 에 반영
-    let last = { score: -1, combo: -1, sec: -1, level: -1, target: '' as string, prog: -1 };
-    const onHud = (s: HudState) => {
-      if (s.score !== last.score) score.textContent = s.score.toLocaleString();
-      if (s.combo !== last.combo) combo.textContent = s.combo >= 2 ? `${s.combo} 콤보` : '';
-      const sec = Math.ceil(s.timeLeftMs / 1000);
-      if (sec !== last.sec) {
-        time.textContent = `${sec}`;
-        time.style.color = sec <= 5 ? '#ff6b7a' : '';
-      }
-      if (s.phase.level !== last.level) level.textContent = `LEVEL ${s.phase.level}`;
-      if (s.phase.target !== last.target) {
-        swatch.replaceChildren(makeSwatch(s.phase.target));
-        targetLabel.textContent = `${TILE_STYLES[s.phase.target].label}만 탭!`;
-        targetLabel.style.color = TILE_STYLES[s.phase.target].fill;
-      }
-      const prog = Math.round(s.progress * 500);
-      if (prog !== last.prog) timeFill.style.transform = `scaleX(${1 - s.progress})`;
-      last = { score: s.score, combo: s.combo, sec, level: s.phase.level, target: s.phase.target, prog };
+    let bannerTimer = 0;
+    const banner = (text: string, tone: 'info' | 'warn' | 'danger' = 'info') => {
+      bannerEl.textContent = text;
+      bannerEl.className = `banner ${tone} pop`;
+      clearTimeout(bannerTimer);
+      bannerTimer = window.setTimeout(() => bannerEl.classList.add('hidden'), 1800);
     };
 
-    this.controller = new GameController(
-      board,
-      { stage, overlay, onHud, onEnd: (r) => this.showResult(r) },
-      this.sfx,
-      this.platform,
-    );
+    const onHud = (s: HudState) => {
+      lives.innerHTML = Array.from({ length: s.maxLives }, (_, i) => `<span class="heart ${i < s.lives ? '' : 'off'}">♥</span>`).join('');
+      time.textContent = `${s.time.toFixed(0)}초`;
+      alive.textContent = `생존 ${s.alive}/${s.total}`;
+      safe.textContent = s.safe ? '안전판 위 · 안전' : '';
+    };
+
+    this.controller = new GameController(seed, { stage, overlay, banner, onHud, onEnd: (r) => this.showResult(r) }, this.sfx, this.platform);
     this.controller.start();
   }
 
   // ---------------- 결과 ----------------
-  private showResult({ summary }: GameResult): void {
+  private showResult(r: GameResult): void {
     this.clear();
-    const prevBest = storage.getNumber('best');
-    const isBest = summary.score > prevBest;
-    if (isBest) storage.set('best', String(summary.score));
+    const prevBest = storage.getNumber('bestTime');
+    const isBest = r.survived > prevBest;
+    if (isBest) storage.set('bestTime', r.survived.toFixed(2));
+    if (r.won) storage.set('wins', String(storage.getNumber('wins') + 1));
 
     const shareMsg = h('div', { className: 'best' });
     const share = async () => {
-      const r = await this.platform.share({
+      const res = await this.platform.share({
         title: GAME_NAME,
-        text: `${GAME_NAME}에서 ${summary.score.toLocaleString()}점! 같은 판(시드 ${this.seed})으로 도전해 봐`,
+        text: `${GAME_NAME}에서 ${r.survived.toFixed(1)}초 버티고 ${r.rank}등! 같은 판으로 도전해 봐`,
         url: seedUrl(this.seed),
       });
-      shareMsg.textContent = r === 'copied' ? '링크를 복사했어요' : r === 'failed' ? '공유하지 못했어요' : '';
+      shareMsg.textContent = res === 'copied' ? '링크를 복사했어요' : res === 'failed' ? '공유하지 못했어요' : '';
     };
-
-    const stat = (v: string, k: string) => h('div', { className: 'stat' }, [h('div', { className: 'v', textContent: v }), h('div', { className: 'k', textContent: k })]);
+    const stat = (v: string, k: string) =>
+      h('div', { className: 'stat' }, [h('div', { className: 'v', textContent: v }), h('div', { className: 'k', textContent: k })]);
+    const again = (seed: string) => () => {
+      this.sfx.unlock();
+      this.startGame(seed);
+    };
 
     this.root.append(
       h('div', { className: 'screen' }, [
         h('div', { className: 'menu' }, [
-          h('div', { className: 'result-rank', textContent: '이번 판 점수' }),
-          h('div', { className: 'result-score', textContent: summary.score.toLocaleString() }),
-          h('div', { className: 'result-new', textContent: isBest ? 'NEW BEST!' : prevBest ? `최고 ${prevBest.toLocaleString()}` : '' }),
-          h('div', { className: 'stats' }, [
-            stat(`${summary.hits}/${summary.targetsTotal}`, '적중'),
-            stat(`${summary.maxCombo}`, '최대 콤보'),
-            stat(`${Math.round(summary.accuracy * 100)}%`, '정확도'),
-            stat(`${summary.misses}`, '놓침'),
-            stat(`${summary.decoyTaps}`, '다른 색'),
-            stat(`${summary.forbiddenTaps}`, '빨강'),
-          ]),
+          h('div', { className: 'result-rank', textContent: r.won ? '우승!' : `${r.total}명 중` }),
+          h('div', { className: 'result-score', textContent: r.won ? '1등' : `${r.rank}등` }),
+          h('div', { className: 'result-new', textContent: isBest ? '최장 생존 기록!' : prevBest ? `최장 ${prevBest.toFixed(1)}초` : '' }),
+          h('div', { className: 'stats' }, [stat(`${r.survived.toFixed(1)}초`, '생존 시간'), stat(`${r.dodges}`, '점프 회피'), stat(`${r.hits}`, '맞은 횟수')]),
           h('div', { className: 'seed-line', innerHTML: `시드 <code>${this.seed}</code> · 같은 시드 = 같은 판` }),
-          h('button', {
-            className: 'primary',
-            textContent: '같은 판 다시',
-            onclick: () => {
-              this.sfx.unlock();
-              this.startGame(this.seed);
-            },
-          }),
+          h('button', { className: 'primary', textContent: '같은 판 다시', onclick: again(this.seed) }),
           h('div', { className: 'row' }, [
-            h('button', {
-              textContent: '새 판',
-              onclick: () => {
-                this.sfx.unlock();
-                this.startGame(randomSeedString());
-              },
-            }),
+            h('button', { textContent: '새 판', onclick: () => again(randomSeedString())() }),
             h('button', { textContent: '공유', onclick: share }),
           ]),
           h('button', { className: 'ghost', textContent: '처음으로', onclick: () => this.showTitle(this.seed) }),

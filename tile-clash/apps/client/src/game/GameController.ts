@@ -1,81 +1,103 @@
 import {
-  DEFAULT_CONFIG,
-  GameSession,
-  phaseAt,
-  replay,
-  type Board,
-  type GameSummary,
-  type LevelPhase,
-  type TapInput,
+  BOT_SKILLS,
+  BotBrain,
+  PLAYER_COLORS,
+  World,
+  type PlayerInput,
+  type PlayerSpec,
+  type PlayerState,
+  type SimEvent,
 } from '@tile-clash/shared';
-import { BoardRenderer } from '../render/BoardRenderer';
-import { TILE_STYLES } from '../render/palette';
 import type { Sfx } from '../audio/Sfx';
+import { Controls } from '../input/Controls';
 import type { Platform } from '../platform';
-import { LocalClock } from './Clock';
+import { PLAYER_STYLES } from '../render/colors';
+import { SceneRenderer } from '../render/SceneRenderer';
+
+export const MY_ID = 'me';
+const COUNTDOWN_MS = 3000;
+const CONTROLS_HEIGHT = 190;
 
 export interface HudState {
-  score: number;
-  combo: number;
-  timeLeftMs: number;
-  progress: number; // 0~1 경과
-  phase: LevelPhase;
+  lives: number;
+  maxLives: number;
+  time: number;
+  alive: number;
+  total: number;
+  safe: boolean;
 }
 
 export interface GameResult {
-  summary: GameSummary;
-  /** 탭 로그 — 멀티에서는 서버로 보내 replay 로 점수 확정 */
-  taps: TapInput[];
+  seed: string;
+  rank: number;
+  total: number;
+  won: boolean;
+  survived: number;
+  dodges: number;
+  hits: number;
+  jumps: number;
 }
 
 export interface GameView {
   stage: HTMLElement;
   overlay: HTMLElement;
+  banner: (text: string, tone?: 'info' | 'warn' | 'danger') => void;
   onHud(state: HudState): void;
   onEnd(result: GameResult): void;
 }
 
-const COUNTDOWN_MS = 3000;
-
 /**
- * 싱글 플레이 컨트롤러: 시계 → 판정(GameSession) → 렌더/사운드.
- * 멀티 모드에서도 같은 구조를 쓰고, 시계(서버 시작 시각)와 탭 전송만 추가한다.
+ * 혼자 하기: 나 + 봇 3명. 시뮬레이션은 고정 스텝(1/60초), 렌더링은 화면 주사율대로.
+ * 멀티에서는 봇 자리에 원격 플레이어 입력이 들어오고, 서버가 같은 World 를 돌린다.
  */
 export class GameController {
-  private readonly session: GameSession;
-  private readonly renderer: BoardRenderer;
-  private readonly clock = new LocalClock(-COUNTDOWN_MS);
-  private readonly taps: TapInput[] = [];
-  private raf = 0;
-  private lastLevel = 0;
-  private lastCount = 4;
-  private ended = false;
-  private destroyed = false;
-  private lastTapT = -Infinity;
+  private readonly world: World;
+  private readonly bots: { id: string; brain: BotBrain }[];
+  private readonly renderer: SceneRenderer;
+  private readonly controls: Controls;
   private readonly unsubscribeFocus: () => void;
+  private raf = 0;
+  private last = 0;
+  private acc = 0;
+  private startAt: number;
+  private paused = false;
+  private destroyed = false;
+  private ending = false;
+  private lastCount = 4;
+  private previewShown = -1;
+  private lastHud = '';
 
   constructor(
-    private readonly board: Board,
+    private readonly seed: string,
     private readonly view: GameView,
     private readonly sfx: Sfx,
     private readonly platform: Platform,
   ) {
-    this.session = new GameSession(board, DEFAULT_CONFIG);
-    this.renderer = new BoardRenderer(view.stage, board);
-    this.renderer.canvas.addEventListener('pointerdown', this.onPointer, { passive: false });
-    this.view.overlay.addEventListener('pointerdown', this.onOverlayTap);
+    const botNames = ['봇 민트', '봇 레몬', '봇 포도'];
+    const specs: PlayerSpec[] = PLAYER_COLORS.map((color, i) => ({
+      id: i === 0 ? MY_ID : `bot${i}`,
+      color,
+      isBot: i !== 0,
+      name: i === 0 ? '나' : botNames[i - 1],
+    }));
+    this.world = new World(seed, specs);
+    this.bots = specs
+      .filter((s) => s.isBot)
+      .map((s, i) => ({ id: s.id, brain: new BotBrain(s.id, seed, BOT_SKILLS[i % BOT_SKILLS.length]) }));
+
+    this.controls = new Controls(view.stage);
+    this.controls.onJump = () => this.sfx.unlock();
+    this.renderer = new SceneRenderer(view.stage, this.world, MY_ID, () => CONTROLS_HEIGHT);
+    this.startAt = performance.now() + COUNTDOWN_MS;
     this.unsubscribeFocus = platform.onFocusChange(this.onFocus);
+
     if (import.meta.env.DEV) {
-      // E2E/디버그용 (프로덕션 빌드에서는 제거됨)
-      (window as unknown as Record<string, unknown>).__tileClash = {
-        session: this.session,
-        now: () => this.clock.now(),
-        cellCenter: (cell: number) => this.renderer.cellCenter(cell),
-      };
+      (window as unknown as Record<string, unknown>).__survival = { world: this.world, controls: this.controls };
     }
   }
 
   start(): void {
+    this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -83,150 +105,176 @@ export class GameController {
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
     this.unsubscribeFocus();
-    this.renderer.canvas.removeEventListener('pointerdown', this.onPointer);
-    this.view.overlay.removeEventListener('pointerdown', this.onOverlayTap);
+    this.controls.destroy();
     this.renderer.destroy();
     this.view.overlay.innerHTML = '';
   }
 
   private onFocus = (focused: boolean): void => {
-    if (this.destroyed || this.ended) return;
-    if (!focused && !this.clock.paused) {
-      this.clock.pause();
-      this.view.overlay.style.pointerEvents = 'auto';
-      this.showOverlay('<div class="announce">일시정지<small style="margin-top:8px">화면을 탭하면 계속해요</small></div>');
-    }
+    if (this.destroyed || this.ending || focused || this.paused) return;
+    this.paused = true;
+    this.view.overlay.innerHTML =
+      '<div class="announce">일시정지<small style="margin-top:8px">화면을 탭하면 계속해요</small></div>';
+    this.view.overlay.style.pointerEvents = 'auto';
+    const resume = () => {
+      this.view.overlay.removeEventListener('pointerdown', resume);
+      this.view.overlay.style.pointerEvents = '';
+      this.view.overlay.innerHTML = '';
+      this.sfx.unlock();
+      this.paused = false;
+      this.last = performance.now();
+    };
+    this.view.overlay.addEventListener('pointerdown', resume);
   };
 
-  private onOverlayTap = (e: PointerEvent): void => {
-    if (!this.clock.paused) return;
-    e.preventDefault();
-    this.sfx.unlock();
-    this.view.overlay.style.pointerEvents = '';
-    this.view.overlay.innerHTML = '';
-    this.clock.resume();
-  };
-
-  private onPointer = (e: PointerEvent): void => {
-    e.preventDefault();
-    if (this.ended || this.clock.paused) return;
-    const t = this.clock.now();
-    if (t < 0) return;
-    const cell = this.renderer.cellAt(e.clientX, e.clientY);
-    if (cell < 0) return;
-
-    const tap: TapInput = { t: Math.max(Math.round(t), this.lastTapT), cell };
-    this.lastTapT = tap.t;
-    this.taps.push(tap);
-    const out = this.session.tap(tap);
-    switch (out.type) {
-      case 'hit':
-        this.renderer.hit(cell, TILE_STYLES[out.event.color].fill, `+${out.points}`, t);
-        this.sfx.hit(out.combo);
-        this.platform.haptic('light');
-        break;
-      case 'decoy':
-        this.renderer.bad(cell, out.points ? `${out.points}` : '✕', false, t);
-        this.sfx.decoy();
-        break;
-      case 'forbidden':
-        this.renderer.bad(cell, out.points ? `${out.points}` : '✕', true, t);
-        this.sfx.forbidden();
-        this.platform.haptic('error');
-        break;
-      case 'empty':
-        break;
-    }
-  };
-
-  private frame = (): void => {
+  private frame = (now: number): void => {
     if (this.destroyed) return;
     this.raf = requestAnimationFrame(this.frame);
-    const t = this.clock.now();
+    const elapsed = Math.min(100, now - this.last);
+    this.last = now;
 
-    if (t < 0) {
-      this.countdown(t);
-      this.renderer.draw(0, []);
-      this.emitHud(0);
+    if (now < this.startAt) {
+      const n = Math.ceil((this.startAt - now) / 1000);
+      if (n !== this.lastCount) {
+        this.lastCount = n;
+        this.view.overlay.innerHTML =
+          `<div class="countdown pop">${n}</div>` +
+          (n === 3 ? '<div class="hint">왼쪽 아래를 눌러 이동 · 오른쪽 버튼으로 점프</div>' : '');
+        this.sfx.count();
+      }
+      this.renderer.draw(now);
+      this.emitHud();
       return;
     }
     if (this.lastCount > 0) {
       this.lastCount = 0;
       this.view.overlay.innerHTML = '';
+      this.sfx.count(true);
+      const me = this.world.player(MY_ID)!;
+      this.view.banner(`${PLAYER_STYLES[me.color].label} 판 위는 안전해요!`, 'info');
     }
 
-    if (!this.clock.paused) {
-      for (const e of this.session.advance(t)) {
-        this.renderer.miss(e.cell, t);
-        this.sfx.miss();
+    if (!this.paused) {
+      const dt = this.world.config.dt;
+      this.acc += elapsed / 1000;
+      let steps = 0;
+      while (this.acc >= dt && steps < 8 && !this.world.over) {
+        this.acc -= dt;
+        steps++;
+        this.step(now);
       }
     }
+    this.renderer.draw(now);
+    this.emitHud();
+  }
 
-    const phase = phaseAt(this.board, Math.min(t, this.board.durationMs - 1));
-    if (phase.level !== this.lastLevel) {
-      this.lastLevel = phase.level;
-      this.announceLevel(phase);
+  private step(now: number): void {
+    const inputs = new Map<string, PlayerInput>();
+    const meState = this.world.player(MY_ID)!;
+    const mine = this.controls.read();
+    if (meState.alive) inputs.set(MY_ID, mine);
+    for (const b of this.bots) inputs.set(b.id, b.brain.decide(this.world));
+    this.world.step(inputs);
+
+    // 안전판 이동 예고
+    const up = this.world.upcomingSafeTiles(meState.color);
+    const phaseIdx = this.world.schedule.phases.findIndex((p) => this.world.t < p.end);
+    if (up && this.previewShown !== phaseIdx) {
+      this.previewShown = phaseIdx;
+      this.view.banner(up.length === 1 ? '안전판이 1개로 줄어요! 깜빡이는 칸으로!' : '안전판이 곧 옮겨가요!', 'warn');
+      this.sfx.warn();
     }
 
-    this.renderer.draw(t, this.session.activeTiles());
-    this.emitHud(t);
+    for (const e of this.world.drainEvents()) this.handle(e, now);
+  }
 
-    if (this.session.finished && !this.ended) this.finish();
-  };
-
-  private countdown(t: number): void {
-    const n = Math.ceil(-t / 1000);
-    if (n !== this.lastCount) {
-      this.lastCount = n;
-      this.showOverlay(`<div class="countdown pop">${n}</div>`);
-      this.sfx.count();
+  private handle(e: SimEvent, now: number): void {
+    const p = 'id' in e ? this.world.player(e.id) : undefined;
+    const isMe = p?.id === MY_ID;
+    switch (e.type) {
+      case 'jump':
+        if (isMe) this.sfx.jump();
+        break;
+      case 'land':
+        if (isMe && p) this.renderer.ring(p.x, p.z, 'rgba(255,255,255,0.5)', now);
+        break;
+      case 'dodge':
+        if (isMe && p) {
+          this.renderer.floatText(p.x, p.z, '회피!', '#9ff0ff', now);
+          this.sfx.dodge();
+        }
+        break;
+      case 'hit':
+        if (!p) break;
+        this.renderer.floatText(p.x, p.z, '-1', '#ff6b7a', now);
+        if (isMe) {
+          this.renderer.shake(now);
+          this.sfx.hit();
+          this.platform.haptic('error');
+        }
+        break;
+      case 'eliminated':
+        if (!p) break;
+        this.sfx.eliminated(isMe);
+        this.view.banner(isMe ? '탈락!' : `${p.name} 탈락!`, isMe ? 'danger' : 'info');
+        if (isMe) this.finish(e.rank, now, 1800);
+        break;
+      case 'beamStart':
+        this.view.banner('빨간 라인이 돌기 시작해요! 점프로 피하기', 'danger');
+        this.sfx.alarm();
+        break;
+      case 'reverse':
+        this.view.banner('방향 전환!', 'warn');
+        this.sfx.reverse();
+        break;
+      case 'doubleBeam':
+        this.view.banner('라인이 2개로!', 'danger');
+        this.sfx.alarm();
+        break;
+      case 'phase':
+        break;
+      case 'gameOver':
+        if (e.winnerId === MY_ID) {
+          this.view.banner('우승! 끝까지 살아남았어요', 'info');
+          this.sfx.win();
+          this.finish(1, now, 1600);
+        }
+        break;
     }
   }
 
-  private announceLevel(phase: LevelPhase): void {
-    const st = TILE_STYLES[phase.target];
-    const title = phase.level === 1 ? '시작!' : `LEVEL ${phase.level}`;
-    if (phase.level === 1) this.sfx.count(true);
-    else this.sfx.levelUp();
-    this.showOverlay(
-      `<div class="announce pop"><small>${title}</small><span style="color:${st.fill}">${st.label}</span>만 눌러요!</div>`,
-    );
-    const level = phase.level;
+  private finish(rank: number, _now: number, delay: number): void {
+    if (this.ending) return;
+    this.ending = true;
+    const me = this.world.player(MY_ID)!;
+    const result: GameResult = {
+      seed: this.seed,
+      rank,
+      total: this.world.players.length,
+      won: rank === 1,
+      survived: me.eliminatedAt ?? this.world.t,
+      dodges: me.dodges,
+      hits: me.hits,
+      jumps: me.jumps,
+    };
     setTimeout(() => {
-      if (this.lastLevel === level && !this.clock.paused) this.view.overlay.innerHTML = '';
-    }, DEFAULT_CONFIG.levelIntroMs + 200);
+      if (!this.destroyed) this.view.onEnd(result);
+    }, delay);
   }
 
-  private showOverlay(html: string): void {
-    this.view.overlay.innerHTML = html;
-  }
-
-  private emitHud(t: number): void {
-    const dur = this.board.durationMs;
-    const clamped = Math.min(Math.max(t, 0), dur);
-    this.view.onHud({
-      score: this.session.state.score,
-      combo: this.session.state.combo,
-      timeLeftMs: dur - clamped,
-      progress: clamped / dur,
-      phase: phaseAt(this.board, Math.min(clamped, dur - 1)),
-    });
-  }
-
-  private finish(): void {
-    this.ended = true;
-    this.sfx.end();
-    const summary = this.session.summary();
-    // 개발 중 검증: 실시간 판정과 서버식 재생(replay) 결과가 같아야 한다
-    if (import.meta.env.DEV) {
-      const re = replay(this.board, this.taps);
-      if (re.score !== summary.score || re.hits !== summary.hits) {
-        console.warn('[tile-clash] live/replay mismatch', summary, re);
-      }
-    }
-    this.view.overlay.innerHTML = '<div class="announce pop">끝!</div>';
-    setTimeout(() => {
-      if (!this.destroyed) this.view.onEnd({ summary, taps: [...this.taps] });
-    }, 900);
+  private emitHud(): void {
+    const me: PlayerState = this.world.player(MY_ID)!;
+    const s: HudState = {
+      lives: me.lives,
+      maxLives: this.world.config.lives,
+      time: me.alive ? this.world.t : (me.eliminatedAt ?? this.world.t),
+      alive: this.world.aliveCount,
+      total: this.world.players.length,
+      safe: me.alive && me.safe,
+    };
+    const key = `${s.lives}|${Math.floor(s.time)}|${s.alive}|${s.safe}`;
+    if (key === this.lastHud) return;
+    this.lastHud = key;
+    this.view.onHud(s);
   }
 }
